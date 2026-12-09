@@ -60,6 +60,27 @@
       color: #e2e8f0;
     }
 
+/* 다음 블록 미리보기 캔버스 */
+    #nextCanvas {
+      display: block;
+      margin: 0 auto;
+      background: #1e293b;
+    }
+
+    /* 정지 버튼 */
+    #pauseBtn {
+      width: 100%;
+      background: #475569;
+      color: white;
+      border: none;
+      padding: 10px 0;
+      font-size: 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: 'Consolas', monospace;
+    }
+    #pauseBtn:hover { background: #334155; }
+
     /* 게임 오버 오버레이 */
     #overlay {
       display: none;
@@ -115,6 +136,13 @@
 
   <!-- 사이드 패널 -->
   <div class="side-panel">
+
+<!-- 다음 블록 미리보기 -->
+    <div class="panel-box">
+      <h3>다음 블록</h3>
+      <canvas id="nextCanvas" width="120" height="90"></canvas>
+    </div>
+
     <div class="panel-box">
       <h3>점수</h3>
       <div class="value" id="scoreDisplay">0</div>
@@ -127,6 +155,12 @@
       <h3>라인</h3>
       <div class="value" id="linesDisplay">0</div>
     </div>
+
+    <!-- 정지/재개 버튼 -->
+    <div class="panel-box">
+      <button id="pauseBtn">정지</button>
+    </div>
+
     <div class="panel-box controls">
       <h3>조작법</h3>
       ← → 이동<br>
@@ -189,6 +223,8 @@ const ctx    = canvas.getContext('2d');
 // ============================================================
 let board        = [];          // 2D 배열: null = 빈칸, 색상 문자열 = 블록
 let currentPiece = null;        // 현재 떨어지는 블록 { shape, color, x, y }
+let nextPiece    = null;   // ★ 추가: 다음에 나올 블록(미리보기용)
+let isPaused     = false;  // ★ 추가: 일시정지 상태 플래그
 let score        = 0;
 let level        = 1;
 let linesCleared = 0;
@@ -234,6 +270,17 @@ function initBoard() {
   }
 }
 // ============================================================
+// 랜덤 블록 하나를 생성해서 반환하는 헬퍼 함수 (★ 추가)
+function generateRandomPiece() {
+  const type = PIECE_TYPES[Math.floor(Math.random() * PIECE_TYPES.length)];
+  const shape = SHAPES[type];
+  return {
+    shape: shape,
+    color: COLORS[type],
+    x: Math.floor((COLS - shape[0].length) / 2),
+    y: 0,
+  };
+}
 //  TODO 2: createPiece()
 //  ─────────────────────────────────────────────────────────
 //  새 블록을 생성해서 currentPiece에 할당합니다.
@@ -248,16 +295,45 @@ function initBoard() {
 //    중앙 x = Math.floor((COLS - shape[0].length) / 2)
 // ============================================================
 function createPiece() {
-  const type = PIECE_TYPES[Math.floor(Math.random() * PIECE_TYPES.length)]; // 랜덤 타입 선택
-  const shape = SHAPES[type];
-  const x = Math.floor((COLS - shape[0].length) / 2); // 가로 중앙 좌표 계산
+  if (!nextPiece) {
+    nextPiece = generateRandomPiece(); // 최초 1회만 바로 생성
+  }
 
-  currentPiece = {
-    shape: shape,
-    color: COLORS[type],
-    x: x,
-    y: 0,
-  };
+  currentPiece = nextPiece; // 예약돼 있던 블록을 현재 블록으로 승격
+  currentPiece.x = Math.floor((COLS - currentPiece.shape[0].length) / 2);
+  currentPiece.y = 0;
+
+  nextPiece = generateRandomPiece(); // 다음 블록을 새로 뽑음
+  drawNextPiece(); // 미리보기 화면 갱신
+}
+// 다음 블록 미리보기를 nextCanvas에 그리는 함수 (★ 추가)
+function drawNextPiece() {
+  const nextCanvas = document.getElementById('nextCanvas');
+  if (!nextCanvas || !nextPiece) return;
+
+  const nextCtx = nextCanvas.getContext('2d');
+  const previewBlockSize = 20;
+
+  nextCtx.fillStyle = '#1e293b';
+  nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+
+  const shape = nextPiece.shape;
+  const offsetX = (nextCanvas.width  - shape[0].length * previewBlockSize) / 2;
+  const offsetY = (nextCanvas.height - shape.length    * previewBlockSize) / 2;
+
+  for (let row = 0; row < shape.length; row++) {
+    for (let col = 0; col < shape[row].length; col++) {
+      if (shape[row][col] === 1) {
+        nextCtx.fillStyle = nextPiece.color;
+        nextCtx.fillRect(
+          offsetX + col * previewBlockSize,
+          offsetY + row * previewBlockSize,
+          previewBlockSize - 1,
+          previewBlockSize - 1
+        );
+      }
+    }
+  }
 }
 // ============================================================
 //  TODO 3: isCollision(piece, dx, dy)
@@ -447,6 +523,16 @@ function draw() {
       }
     }
   }
+
+  // 일시정지 중이면 안내 문구 표시 (★ 추가)
+  if (isPaused) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = '24px Consolas';
+    ctx.textAlign = 'center';
+    ctx.fillText('일시정지', canvas.width / 2, canvas.height / 2);
+  }
 }
 
 // ============================================================
@@ -462,7 +548,7 @@ function draw() {
 //               충돌이면 취소 (기존 shape 유지)
 // ============================================================
 document.addEventListener('keydown', (e) => {
-  if (gameOver) return;
+  if (gameOver || isPaused) return; // ★ 일시정지 중엔 조작 무시
   if (!currentPiece) return;
 
   switch (e.key) {
@@ -510,6 +596,25 @@ document.addEventListener('keydown', (e) => {
   draw();  // 이동 후 바로 화면 갱신
 });
 
+// 정지 버튼 클릭 시 일시정지/재개 토글 (★ 추가)
+function togglePause() {
+  if (gameOver) return;
+
+  isPaused = !isPaused;
+
+  const pauseBtn = document.getElementById('pauseBtn');
+  if (pauseBtn) {
+    pauseBtn.textContent = isPaused ? '재개' : '정지';
+  }
+
+  if (!isPaused) {
+    lastTime = performance.now(); // 재개 시 시간 보정
+    requestAnimationFrame(gameLoop); // 루프 재시작
+  } else {
+    draw(); // 정지 안내 문구를 즉시 표시
+  }
+}
+document.getElementById('pauseBtn').addEventListener('click', togglePause);
 // ============================================================
 //  TODO 9: gameLoop(timestamp)
 //  ─────────────────────────────────────────────────────────
@@ -531,6 +636,8 @@ document.addEventListener('keydown', (e) => {
 // ============================================================
 function gameLoop(timestamp) {
   if (gameOver) return;
+
+  if (isPaused) return; // ★ 일시정지 중이면 루프를 더 돌리지 않고 대기 (재개 시 togglePause에서 재시작)
 
   const deltaTime = timestamp - lastTime; // 이전 프레임과의 시간 차
 
@@ -577,6 +684,8 @@ function startGame() {
   level        = 1;
   linesCleared = 0;
   gameOver     = false;
+  isPaused     = false; // ★ 재시작 시 정지 상태 초기화
+  nextPiece    = null;  // ★ 재시작 시 다음 블록 큐 초기화
   dropInterval = 1000;
   lastTime     = 0;
 
